@@ -67,6 +67,7 @@
     <nav class="nav" id="nav">
       <button type="button" data-view="all" title="All media"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><span>All media</span></button>
       <button type="button" data-view="fav" title="Favorites"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg><span>Favorites</span></button>
+      <button type="button" data-view="approvals"><svg class="i"><use href="#i-twins"/></svg><span>Approvals</span></button>
       <button type="button" data-view="recent" title="Last 30 days"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span>Last 30 days</span></button>
       <button type="button" data-view="dups" title="Duplicates"><svg class="i" aria-hidden="true"><use href="#i-twins"/></svg><span>Duplicates</span></button>
       <button type="button" id="lock-now" title="Lock again: forget the passwords typed this session" hidden><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Lock again</span></button>
@@ -107,11 +108,18 @@
         <option value="new">Newest first</option>
         <option value="old">Oldest first</option>
         <option value="name">Name</option>
+        <option value="faces">Faces</option>
         <option value="size">Biggest first</option>
       </select>
       <input type="range" id="zoom" min="110" max="360" step="10" title="Tile size (Ctrl + wheel)">
       <button type="button" class="icon" id="refresh" title="Refresh (F5)"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
     </div>
+    <section id="review" hidden style="padding:12px 24px;overflow:auto;max-height:46vh">
+      <p id="storage"></p>
+      <button type="button" class="pill primary" id="detect">Scan local photos</button>
+      <span id="scan-status" role="status"></span>
+      <div id="candidate"></div>
+    </section>
     <div class="scroll" id="scroll">
       <div id="looks" hidden></div>
       <div class="empty" id="empty" hidden></div>

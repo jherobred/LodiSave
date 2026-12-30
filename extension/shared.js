@@ -25,6 +25,8 @@ var LodiShared = (() => {
   // A handle from a profile path, /name or /@name, skipping the app's own pages.
   const NOT_USER = /^(p|reel|reels|tv|explore|stories|i|home|search|hashtag|watch|status|photo|video|videos|share|settings|notifications|messages|direct|accounts|about|login|signup|intent|compose|groups|pages|marketplace|gaming|r|u|t|pin|ideas|following|foryou|live|friends|profile|discover|tag|channel|c|shorts|feed)$/i;
   const handle = (path) => {
+    const story = /^\/stories\/([\w.]+)(?:\/|$)/i.exec(path || '');
+    if (story) return /^(highlights|\d+)$/i.test(story[1]) ? '' : story[1];
     const m = /^\/@?([\w.]{2,30})(\/|$)/.exec(path || '');
     return m && !NOT_USER.test(m[1]) ? m[1] : '';
   };

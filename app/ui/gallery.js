@@ -115,8 +115,55 @@ function togglePin(p) {
   paintSide();
 }
 
+const faceKey = i => 'review:' + i.modified + ':' + i.bytes + ':' + i.path;
+const decision = i => localStorage.getItem(faceKey(i));
+const eligible = i => i.kind === 'image' && !i.cloud && !i.blur && !i.locked;
+let scanning = false;
+function review() {
+  $('review').hidden = ui.view !== 'approvals';
+  if ($('review').hidden) return;
+  const bytes = items => size(items.reduce((n,i) => n + i.bytes, 0));
+  $('storage').textContent = 'Local gallery · ' + bytes(lib.items.filter(i => !i.cloud));
+  const total = $('storage').textContent;
+  invoke('library').then(r => { $('storage').textContent = total + '    /    LodiSave · ' + bytes(r.items) }).catch(() => {});
+  const item = lib.items.find(i => eligible(i) && decision(i) === '?');
+  const box = $('candidate');
+  box.replaceChildren();
+  if (!item) { box.textContent = 'No photos awaiting approval.'; return }
+  const photo = el('img', '', { src: src(item.path), alt: item.name });
+  photo.style.cssText = 'height:150px;max-width:45%;object-fit:contain;vertical-align:middle;margin-right:12px';
+  const name = el('input', '', { placeholder: 'Name or handle', value: item.name.match(/^@([\w.-]+)/)?.[1] || '', maxLength: 60 });
+  box.append(photo, 'Is this person in the photo? ', name);
+  for (const yes of [true, false]) {
+    const b = el('button', 'pill', { type:'button', textContent: yes ? 'Approve' : 'No' });
+    b.onclick = () => {
+      if (yes && !/[\p{L}\p{N}]/u.test(name.value)) { name.focus(); return }
+      localStorage.setItem(faceKey(item), yes ? '@' + name.value.trim().replace(/^@/, '') : '-');
+      paint();
+    };
+    box.append(b);
+  }
+}
+$('detect').onclick = async () => {
+  if (scanning) { scanning = false; return }
+  scanning = true;
+  $('detect').textContent = 'Stop scan';
+  const queue = lib.items.filter(i => eligible(i) && !decision(i));
+  let done = 0, failed = 0;
+  try {
+    for (const item of queue) {
+      if (!scanning || ui.view !== 'approvals') break;
+      try {
+        const count = await invoke('face_count', { path:item.path });
+        localStorage.setItem(faceKey(item), count ? '?' : '-');
+      } catch { failed++ }
+      $('scan-status').textContent = ++done + ' / ' + queue.length + ' checked · ' + failed + ' unreadable';
+    }
+  } finally { scanning = false; $('detect').textContent = 'Scan local photos'; paint() }
+};
 function scope() {
   let items = lib.items;
+  if (ui.view === 'approvals') items = items.filter(i => eligible(i) && decision(i) === '?');
   if (ui.view === 'fav') items = items.filter((i) => i.fav);
   else if (ui.view === 'recent') items = items.filter((i) => i.modified >= Date.now() - 30 * 864e5);
   else if (ui.view === 'folder') items = items.filter((i) => (ui.deep ? under(i.dir, ui.folder) : low(i.dir) === low(ui.folder)));
@@ -133,6 +180,13 @@ function scope() {
   ui.ranked = false;
   if (ui.view === 'dups') return items;
   const by = { new: (a, b) => b.modified - a.modified, old: (a, b) => a.modified - b.modified, name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }), size: (a, b) => b.bytes - a.bytes };
+  if (ui.sort === 'faces') {
+    const keys = new Map(items.map(i => {
+      const v = decision(i);
+      return [i, v?.startsWith('@') ? '0' + v : v === '?' ? '1' : '2'];
+    }));
+    by.faces = (a,b) => keys.get(a).localeCompare(keys.get(b));
+  }
   const named = [...items].sort(by[ui.sort]);
   if (!words.length || ui.looksFor !== ui.query.trim()) return named;
   // Then the pictures that look like the words though nothing about them says so, best first.
@@ -425,7 +479,8 @@ function paintGrid(keep = false) {
 }
 
 function paint(keep = false) {
-  const titles = { all: 'All media', fav: 'Favorites', recent: 'Last 30 days', dups: 'Duplicates' };
+  review();
+  const titles = { approvals:'Approvals', all: 'All media', fav: 'Favorites', recent: 'Last 30 days', dups: 'Duplicates' };
   const title = ui.view === 'folder' ? base(ui.folder) || ui.folder : ui.view === 'tag' ? `#${ui.tag}` : ui.view === 'from' ? `Saved from ${ui.from}` : titles[ui.view];
   if ($('title').textContent !== title) {
     $('title').textContent = title;
@@ -1166,7 +1221,7 @@ invoke('drive_status').then((s) => {
   peekFor = null;
   paintPeek();
 }).catch(() => {});
-const driveLater = () => toast('Google Drive backup on PC comes in a later version. It works in LodiSave for Android now.');
+const driveLater = () => toast('Put your Desktop OAuth JSON in %LOCALAPPDATA%\\io.github.jherobred.lodisave\\google-client.json and restart LodiSave.');
 
 async function driveSheet() {
   if (!driveReady) return driveLater();

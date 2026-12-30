@@ -439,7 +439,7 @@ def story_items(user, highlight=None, only=None):
         # A highlight stays, so Instagram showing none means it no longer takes this sign-in. A story
         # lasts a day.
         raise Failure('login' if highlight else 'gone')
-    owner = (found.get('user') or {}).get('username') or user or 'instagram'
+    owner = (found.get('user') or {}).get('username') or user or raise_(Failure('broken'))
     return named(media_items(media), only or highlight or 'story', owner)
 
 
@@ -474,7 +474,8 @@ def snap_items(url):
     out = [{'kind': 'video' if s.get('snapMediaType') == 1 else 'image', 'src': s['snapUrls']['mediaUrl'],
             'thumb': ((s['snapUrls'].get('mediaPreviewUrl') or {}).get('value'))}
            for s in story.get('snapList') or [] if (s.get('snapUrls') or {}).get('mediaUrl')]
-    user = ((props.get('userProfile') or {}).get('publicProfileInfo') or {}).get('username') or 'snapchat'
+    user = ((props.get('userProfile') or {}).get('publicProfileInfo') or {}).get('username') or ''
+    if out and not user: raise Failure('broken')
     return named(out, 'story', user) or None
 
 
@@ -503,45 +504,44 @@ def fb_story_items(url, card=None):
     if '/login' in urllib.parse.urlparse(final).path:
         raise Failure('login')
     cards = []
+    handles = set()
+    person = FB_STORY.match(url).group(1)
 
-    def media(o, card_id):
+    def media(o, card_id, verified=False, in_story=False):
         if isinstance(o, dict):
+            owner = o.get("story_bucket_owner")
+            if owner is not None:
+                if not isinstance(owner, dict) or str(owner.get("id")) != person:
+                    return
+                handle = owner.get("username") or owner.get("vanity") or ""
+                verified = bool(re.fullmatch(r"[A-Za-z0-9_.-]+", handle) and not handle.isdigit())
+                if verified:
+                    handles.add(handle)
             card_id = o.get('id') if isinstance(o.get('id'), str) and 'story_card_info' in o else card_id
-            kind = o.get('__typename')
+            kind = o.get('__typename') if verified and in_story else None
             src = (o.get('browser_native_hd_url') or o.get('playable_url_quality_hd') or o.get('browser_native_sd_url') or o.get('playable_url')) if kind == 'Video' else None
             thumb = ((o.get('preferred_thumbnail') or {}).get('image') or {}).get('uri') or (o.get('previewImage') or {}).get('uri')
             if src:
                 cards.append((card_id, {'kind': 'video', 'src': src, 'thumb': thumb}))
             elif kind == 'Photo' and (o.get('image') or {}).get('uri'):
                 cards.append((card_id, {'kind': 'image', 'src': o['image']['uri'], 'thumb': o['image']['uri']}))
-            for v in o.values():
-                media(v, card_id)
+            for key, v in o.items():
+                media(v, card_id, verified, in_story or key.startswith("unified_stories") or key in ("story_bucket", "story_card_info"))
         elif isinstance(o, list):
             for v in o:
-                media(v, card_id)
-
-    # Only what's under the stories the page shows, not the profile pictures and ads around them.
-    def stories(o):
-        if isinstance(o, dict):
-            for k, v in o.items():
-                if k in ('unified_stories', 'story_bucket', 'story_card_info') or k.startswith('unified_stories'):
-                    media(v, None)
-                else:
-                    stories(v)
-        elif isinstance(o, list):
-            for v in o:
-                stories(v)
+                media(v, card_id, verified, in_story)
 
     for blob in re.findall(r'<script type="application/json"[^>]*>(.*?)</script>', page, re.S):
         if 'story' in blob and ('playable_url' in blob or 'browser_native' in blob or '"Photo"' in blob):
             try:
-                stories(json.loads(blob))
+                media(json.loads(blob), None)
             except ValueError:
                 pass
-    picked = [m for cid, m in cards if not card or cid == card] or [m for _, m in cards]
+    picked = [m for cid, m in cards if not card or cid == card]
     found = list({m['src']: m for m in picked}.values())
-    owner = re.search(r'"story_bucket_owner":\{[^{}]*"name":"([^"]+)"', page)
-    return named(found, 'story', owner.group(1) if owner else '') or None
+    if len(handles) != 1:
+        raise Failure('broken')
+    return named(found, 'story', handles.pop()) or None
 
 
 def profile(site, user, part='all', cursor=None, cookies=None, ua=None):
@@ -586,7 +586,7 @@ def ig_profile(user, part, cursor):
            'private': bool(found.get('is_private')), 'followed': bool(found.get('followed_by_viewer'))}
     if part.startswith('highlight:'):
         reel = (ig_api(f'feed/reels_media/?reel_ids={part}').get('reels') or {}).get(part) or {}
-        return {**out, 'items': picks(reel.get('items') or [], f"{out['user']} {part.split(':')[1]}")}
+        return {**out, 'items': picks(reel.get('items') or [], f"@{out['user']} {part.split(':')[1]}")}
     # A private account the signed-in one doesn't follow shows nothing, and asking would only be refused.
     if out['private'] and not out['followed']:
         return {**out, 'stories': [], 'highlights': [], 'posts': [], 'next': None}
@@ -595,7 +595,7 @@ def ig_profile(user, part, cursor):
     out['next'] = feed.get('next_max_id') if feed.get('more_available') else None
     if part == 'all':
         reel = (ig_api(f'feed/reels_media/?reel_ids={uid}').get('reels') or {}).get(uid) or {}
-        out['stories'] = picks(reel.get('items') or [], f"{out['user']} story")
+        out['stories'] = picks(reel.get('items') or [], f"@{out['user']} story")
         tray = ig_api(f'highlights/{uid}/highlights_tray/').get('tray') or []
         out['highlights'] = [{'id': h['id'], 'title': h.get('title') or ''} for h in tray if str(h.get('id', '')).startswith('highlight:')]
     return out
@@ -875,8 +875,8 @@ def items_of(yt_dlp, url, base):
         return fb_story_items(url, m.group(2)) or raise_(Failure('broken'))
     if TIKTOK_PHOTO.match(url) and (items := tiktok_photos(url)):
         return items
-    if SNAP.match(url) and (items := snap_items(url)):
-        return items
+    if SNAP.match(url):
+        return snap_items(url) or raise_(Failure("broken"))
     if m := META_POST.match(url):
         try:
             page, _ = page_of(url)

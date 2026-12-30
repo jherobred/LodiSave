@@ -763,7 +763,7 @@ fn story_items((user, highlight, only): Story) -> Result<Vec<Item>, String> {
         // lasts a day.
         return Err(if highlight.is_some() { "login" } else { "gone" }.into());
     }
-    let owner = found["user"]["username"].as_str().or(user.as_deref()).unwrap_or("instagram");
+    let owner = found["user"]["username"].as_str().or(user.as_deref()).filter(|s| !s.is_empty()).ok_or("broken")?;
     Ok(named(meta_media(&media), owner, only.or(highlight).as_deref().unwrap_or("story")))
 }
 
@@ -843,6 +843,32 @@ fn fb_story(url: &str) -> Option<Option<String>> {
     }
 }
 
+fn fb_handles(v: &Value, person: &str, out: &mut std::collections::HashSet<String>) {
+    match v {
+        Value::Object(o) => {
+            if let Some(owner) = o.get("story_bucket_owner")
+                && owner.get("id").and_then(Value::as_str) == Some(person)
+                && let Some(handle) = ["username", "vanity"].iter().find_map(|key| owner.get(*key).and_then(Value::as_str))
+                && handle.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                && handle.bytes().any(|c| c.is_ascii_alphabetic())
+            {
+                out.insert(handle.to_string());
+            }
+            o.values().for_each(|child| fb_handles(child, person, out));
+        }
+        Value::Array(a) => a.iter().for_each(|child| fb_handles(child, person, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn story_owner_must_match() {
+    let data = serde_json::json!([{"story_bucket_owner":{"id":"8","username":"test.user"}},{"story_bucket_owner":{"id":"9","username":"wrong"}}]);
+    let mut handles = std::collections::HashSet::new();
+    fb_handles(&data, "8", &mut handles);
+    assert_eq!(handles, std::collections::HashSet::from(["test.user".to_string()]));
+}
+
 /// The photos and videos of a Facebook story, from the data its page carries for a signed-in
 /// browser, as fb_story_items in lodi.py. Facebook shows stories only to accounts. Only reading:
 /// nothing marks the story seen.
@@ -854,49 +880,51 @@ fn fb_story_items(url: &str, card: Option<&str>) -> Result<Vec<Item>, String> {
     if last.contains("/login") {
         return Err("login".into());
     }
-    fn media<'a>(v: &'a Value, card: Option<&'a str>, out: &mut Vec<(Option<String>, String)>) {
+    fn media<'a>(v: &'a Value, card: Option<&'a str>, person: &str, verified: bool, inside: bool, out: &mut Vec<(Option<String>, String)>) {
         match v {
             Value::Object(o) => {
+                let verified = if let Some(owner) = o.get("story_bucket_owner") {
+                    if owner.get("id").and_then(Value::as_str) != Some(person) { return; }
+                    true
+                } else { verified };
                 let card = if o.contains_key("story_card_info") { o.get("id").and_then(Value::as_str).or(card) } else { card };
                 let src = match o.get("__typename").and_then(Value::as_str) {
                     Some("Video") => ["browser_native_hd_url", "playable_url_quality_hd", "browser_native_sd_url", "playable_url"].iter().find_map(|k| o.get(*k).and_then(Value::as_str)),
                     Some("Photo") => o.get("image").and_then(|i| i.get("uri")).and_then(Value::as_str),
                     _ => None,
                 };
-                if let Some(src) = src {
+                if verified && inside && let Some(src) = src {
                     out.push((card.map(str::to_string), src.to_string()));
                 }
-                o.values().for_each(|v| media(v, card, out));
+                for (key, child) in o {
+                    let story = inside || key.starts_with("unified_stories") || matches!(key.as_str(), "story_bucket" | "story_card_info");
+                    media(child, card, person, verified, story, out);
+                }
             }
-            Value::Array(a) => a.iter().for_each(|v| media(v, card, out)),
-            _ => {}
-        }
-    }
-    // Only what's under the stories the page shows, not the profile pictures and ads around them.
-    fn stories(v: &Value, out: &mut Vec<(Option<String>, String)>) {
-        match v {
-            Value::Object(o) => o.iter().for_each(|(k, v)| if k.starts_with("unified_stories") || k == "story_bucket" || k == "story_card_info" { media(v, None, out) } else { stories(v, out) }),
-            Value::Array(a) => a.iter().for_each(|v| stories(v, out)),
+            Value::Array(a) => a.iter().for_each(|v| media(v, card, person, verified, inside, out)),
             _ => {}
         }
     }
     let mut found = Vec::new();
+    let person = host_path(url).and_then(|(_, p)| p.split('/').nth(1)).unwrap_or("");
+    let mut handles = std::collections::HashSet::new();
     for blob in page.split(r#"<script type="application/json""#).skip(1).filter_map(|b| b.split_once('>').map(|(_, b)| b.split("</script>").next().unwrap_or(""))) {
         if blob.contains("story") && (blob.contains("playable_url") || blob.contains("browser_native") || blob.contains(r#""Photo""#)) {
             if let Ok(v) = serde_json::from_str::<Value>(blob) {
-                stories(&v, &mut found);
+                fb_handles(&v, person, &mut handles);
+                media(&v, None, person, false, false, &mut found);
             }
         }
     }
     let picked: Vec<&String> = found.iter().filter(|(c, _)| card.is_none() || c.as_deref() == card).map(|(_, s)| s).collect();
-    let picked = if picked.is_empty() { found.iter().map(|(_, s)| s).collect() } else { picked };
+    if handles.len() != 1 { return Err("broken".into()); }
     let mut seen = std::collections::HashSet::new();
     let srcs: Vec<Vec<String>> = picked.into_iter().filter(|s| seen.insert(s.as_str())).map(|s| vec![s.clone()]).collect();
     if srcs.is_empty() {
         // yt-dlp has no reader for Facebook stories either.
         return Err("broken".into());
     }
-    Ok(named(srcs, "", "story"))
+    Ok(named(srcs, handles.iter().next().unwrap(), "story"))
 }
 
 /// The id in a link to a post on X.
@@ -1192,7 +1220,9 @@ fn save_link(app: &AppHandle, url: &str, dir: &Path) -> Result<Vec<PathBuf>, Str
     if tiktok_photo(url) && let Some(items) = tiktok_photos(url) {
         return save_items(app, &items, url, dir);
     }
-    if snap_link(url) && let Some(items) = snap_items(url) {
+    if snap_link(url) {
+        let items = snap_items(url).ok_or("broken")?;
+        if items.iter().any(|it| it.who.trim().is_empty()) { return Err("broken".into()); }
         return save_items(app, &items, url, dir);
     }
     match site_items(url) {

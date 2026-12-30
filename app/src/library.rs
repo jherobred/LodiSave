@@ -95,6 +95,14 @@ impl Store {
     }
 
     /// Files that a save just made start unmarked, with the link they came from.
+    pub fn saved_before(&self, url: &str) -> bool {
+        fn key(s: &str) -> &str {
+            s.split('#').next().unwrap_or("").trim_end_matches('/')
+        }
+        let target = key(url);
+        self.map.lock().unwrap().values().any(|m| m.source.as_deref().is_some_and(|s| key(s) == target))
+    }
+
     pub fn fresh(&self, rels: &[String], source: Option<&str>) {
         self.edit(rels, |m| *m = Meta { source: source.map(str::to_string), ..Meta::default() });
     }
