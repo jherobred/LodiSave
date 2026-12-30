@@ -37,7 +37,7 @@ fun Approvals(media: List<Saved>, gallery: List<Saved>, access: String) {
     val prefs = remember { ctx.reviews() }
     val hidden = Prefs(ctx).hiddenFromHome
     val photos = remember(media, gallery, veil, hidden) {
-        (media + gallery).distinctBy { it.uri }.filter { it.cloud.isEmpty() && it.kind == "photo" && it.id !in hidden && !veil(it) }
+        (media + gallery).distinctBy { it.uri }.filter { it.cloud.isEmpty() && it.kind == "photo" && it.id.toString() !in hidden && !veil(it) }
     }
     var scanning by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
