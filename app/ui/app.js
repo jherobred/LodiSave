@@ -301,18 +301,30 @@ async function refresh() {
   if (ui.view === 'library') renderGrid('flip');
 }
 
-async function saveLink(url) {
+async function saveLink(url, repeat = false) {
   ui.link = url;
   ui.job = { phase: 'reading', percent: null };
   ui.captured = false;
   ui.account = null;
   setState('working');
   try {
-    ui.files = await invoke('save_link', { url });
+    ui.files = await invoke('save_link', { url, repeat });
     dismissed.add(url);
     $('link').value = '';
     setState('done');
   } catch (e) {
+    if (String(e) === 'duplicate') {
+      const dialog = document.createElement('dialog');
+      dialog.innerHTML = '<form method="dialog"><p>You saved this link before. Download it again?</p><button value="cancel" autofocus>Cancel</button> <button value="again">Download again</button></form>';
+      document.body.append(dialog);
+      dialog.onclose = () => {
+        dialog.remove();
+        if (dialog.returnValue === 'again') saveLink(url, true);
+        else { dismissed.add(url); setState('idle') }
+      };
+      dialog.showModal();
+      return;
+    }
     ui.error = String(e);
     if (ui.error === 'login') ui.account = await invoke('account_for', { url }).catch(() => null);
     setState('error');

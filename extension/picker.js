@@ -520,7 +520,7 @@
     const r = await chrome.runtime.sendMessage({ type: 'save-picked', frames, route }).catch((e) => ({ ok: 0, bad: 1, error: e.message }));
     // The folder picker was closed: the picks stay, ready to save again.
     if (r.cancelled) { bar.state = 'pick'; return paintBar() }
-    if (prefs.motion !== 'off') await new Promise((done) => setTimeout(done, 700)); // let the last one land in Lodi's cheeks
+    if (prefs.motion !== 'off') await new Promise((done) => setTimeout(done, 160)); // let the last one land in Lodi's cheeks
     counts.clear();
     bar.state = 'done';
     bar.done = r;

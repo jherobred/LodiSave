@@ -169,12 +169,13 @@ private sealed interface Screen {
     data object Home : Screen
     data object Library : Screen
     data object Gallery : Screen
+    data object Approvals : Screen
     data object Intro : Screen
     data object Profile : Screen
     data class View(val ids: List<Long>, val at: Int, val trash: Boolean, val from: String) : Screen
 }
 
-private val TABS = listOf(Screen.Home, Screen.Library, Screen.Gallery)
+private val TABS = listOf(Screen.Home, Screen.Library, Screen.Gallery, Screen.Approvals)
 
 /**
  * The screens and what they share: the saves and the phone's gallery, the settings that change how
@@ -304,6 +305,7 @@ private fun App(clip: String?, focus: Int, free: Boolean, onFreeDone: () -> Unit
                                 Screen.Gallery -> saved.SaveableStateProvider("gallery") {
                                     Gallery(copy, shownGallery, galleryBin, seen, access, { asked++ }, onOpen = { ids, at, trash -> go(Screen.View(ids, at, trash, "gal")) }, bottom, onPicking = { picking = it })
                                 }
+                                Screen.Approvals -> Approvals(media, gallery, access)
                                 Screen.Intro -> Intro(copy, focus, ::introDone)
                                 Screen.Profile -> Profile(copy, onBack = ::back)
                                 is Screen.View -> Viewer(copy, screen.ids, screen.at, screen.trash, screen.from, all, if (screen.from == "gal") folders else albums, onSeen = { seen = it }, onBack = ::back)
@@ -348,7 +350,7 @@ private fun TabBar(copy: Copy, at: Screen, onTab: (Screen) -> Unit) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(t.surface).border(1.dp, t.line, RoundedCornerShape(28.dp)).padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        for ((screen, glyph, label) in listOf(Triple(Screen.Home, Glyph.Home, copy.home), Triple(Screen.Library, Glyph.Saves, copy.library), Triple(Screen.Gallery, Glyph.Photos, copy.gallery))) {
+        for ((screen, glyph, label) in listOf(Triple(Screen.Home, Glyph.Home, copy.home), Triple(Screen.Library, Glyph.Saves, copy.library), Triple(Screen.Gallery, Glyph.Photos, copy.gallery), Triple(Screen.Approvals, Glyph.Eye, "Approvals"))) {
             val on = at == screen
             val fill by androidx.compose.animation.animateColorAsState(if (on) t.soft else androidx.compose.ui.graphics.Color.Transparent, snap(), label = "tab")
             Column(

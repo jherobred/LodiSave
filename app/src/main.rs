@@ -12,6 +12,15 @@ mod game;
 mod host;
 mod library;
 mod links;
+mod faces;
+
+#[tauri::command]
+async fn face_count(app: AppHandle, path: String) -> Result<u32, String> {
+    let checked = app.state::<Gallery>().check(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        faces::detect(&checked.to_string_lossy()).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
 mod mp4;
 mod recovery;
 mod search;
@@ -201,7 +210,10 @@ fn clipboard() -> Clip {
 }
 
 #[tauri::command]
-async fn save_link(app: AppHandle, url: String) -> Result<Vec<PathBuf>, String> {
+async fn save_link(app: AppHandle, url: String, repeat: Option<bool>) -> Result<Vec<PathBuf>, String> {
+    if repeat != Some(true) && app.state::<Store>().saved_before(&url) {
+        return Err("duplicate".into());
+    }
     let (worker, link) = (app.clone(), url.clone());
     let result = tauri::async_runtime::spawn_blocking(move || {
         // The sign-in for the link's site, as a cookies.txt that is deleted when `jar` drops right
@@ -1134,7 +1146,7 @@ fn main() {
             g_mkdir,
             g_trash,
             g_restore,
-            g_duplicates,
+            g_duplicates, face_count,
             g_wallpaper,
             g_share,
             g_lock_write,

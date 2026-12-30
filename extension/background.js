@@ -284,13 +284,22 @@ async function save(tabId, it, dir) {
   if (!it) return { error: 'Nothing to save' };
   if (it.unsupported) return { error: it.unsupported };
   if (isYouTube(it.url) || isYouTube(it.page)) return { error: YT_MSG };
+  if (it.page) {
+    const page = new URL(it.page);
+    if (/(^|\.)(instagram|facebook)\.com$/.test(page.hostname) && /^\/stories\//.test(page.pathname)) {
+      const who = LodiShared.handle(page.pathname) || it.who;
+      if (!who || /^(stories|highlights|\d+)$/i.test(who) || !/^[\w.-]+$/.test(who))
+        return { error: 'Cannot verify a handle for this story. Open the original story link in LodiSave.' };
+      it = { ...it, who };
+    }
+  }
   const warning = it.partial;
   const frameId = it.frameId || 0;
   const put = (url, name, page) => (dir ? intoFolder(dir, { tabId, frameId }, url, name, page) : download(url, name, page));
   if (/^(https?|data):/.test(it.url) && !/^(hls|dash)$/.test(it.kind)) {
     // A full-size upgrade can fail where the copy on the page works, so fall back to that copy.
     let res;
-    for (const url of [it.url, ...(it.alts || [])]) {
+    for (const url of new Set([it.url, ...(it.alts || [])])) {
       res = await put(url, filenameFor({ ...it, url }), it.page);
       if (res.ok) return { ...res, warning };
     }
@@ -334,10 +343,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // shows the bar, so this worker keeps no state and survives being restarted.
 async function takePicked(tabId, frames) {
   const items = [];
-  for (const frameId of frames) {
+  const ids = [...frames];
+  const batches = await Promise.all(ids.map(async (frameId) => {
     const got = await chrome.tabs.sendMessage(tabId, { type: 'take-picked' }, { frameId }).catch(() => []);
-    for (const it of got || []) items.push({ ...it, frameId });
-  }
+    return (got || []).map(it => ({ ...it, frameId }));
+  }));
+  for (const batch of batches) items.push(...batch);
   return items;
 }
 
@@ -349,12 +360,12 @@ async function saveAll(tabId, items, dirs, each) {
     while (next < items.length) {
       const i = next++;
       const { thumb, ...it } = items[i];
-      const r = (results[i] = await save(tabId, it, dirs[i]));
+      const r = (results[i] = await save(tabId, it, dirs[i]).catch(e => ({ error: e.message })));
       if (r.ok) { ok++; last = r.id; if (r.warning) warn++ } else { bad++; error ??= r.error }
       each(i, r);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, items.length) }, lane));
+  await Promise.all(Array.from({ length: Math.min(items.every(it => it.kind === 'image' && /^https?:/.test(it.url)) && !dirs.some(Boolean) ? 6 : 4, items.length) }, lane));
   return { ok, bad, warn, last, error, results };
 }
 

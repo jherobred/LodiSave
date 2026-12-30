@@ -375,6 +375,7 @@ fun Library(
             .let { l ->
                 when (sort) {
                     "old" -> l.sortedBy { it.added }
+                    "face" -> l.associateWith { faceOrder(ctx, it) }.entries.sortedBy { it.value }.map { it.key }
                     "name" -> l.sortedBy { it.name.lowercase() }
                     "size" -> l.sortedByDescending { it.bytes }
                     else -> l
@@ -443,7 +444,7 @@ fun Library(
                     Box {
                         RoundButton(Glyph.Sort, copy.sort, { sorting = true })
                         DropdownMenu(sorting, { sorting = false }, containerColor = t.surface) {
-                            for ((key, label) in listOf("new" to copy.sortNew, "old" to copy.sortOld, "name" to copy.sortName, "size" to copy.sortSize)) {
+                            for ((key, label) in listOf("new" to copy.sortNew, "old" to copy.sortOld, "name" to copy.sortName, "face" to "Faces", "size" to copy.sortSize)) {
                                 DropdownMenuItem(
                                     { Text(label, fontFamily = Geist, fontWeight = if (key == sort) FontWeight.Bold else FontWeight.Normal, color = if (key == sort) t.accent else t.ink) },
                                     { sort = key; sorting = false },

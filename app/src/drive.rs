@@ -237,6 +237,19 @@ fn json(body: &str) -> Value {
 }
 
 impl Drive {
+    fn credentials(&self) -> Option<(String, String)> {
+        if let (Some(id), Some(secret)) = (CLIENT_ID, CLIENT_SECRET) {
+            return Some((id.to_string(), secret.to_string()));
+        }
+        // Installed desktop OAuth JSON stays in the local app data directory.
+        let file = self.file.with_file_name("google-client.json");
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        let client = &json["installed"];
+        let id = client["client_id"].as_str()?;
+        let secret = client["client_secret"].as_str()?;
+        (id.ends_with(".apps.googleusercontent.com") && !secret.is_empty()).then(|| (id.into(), secret.into()))
+    }
+
     pub fn open(data: &Path) -> Drive {
         let file = data.join("drive.json");
         let saved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -260,7 +273,7 @@ impl Drive {
     pub fn status(&self) -> Status {
         let s = self.saved.lock().unwrap();
         Status {
-            ready: CLIENT_ID.is_some() && CLIENT_SECRET.is_some(),
+            ready: (CLIENT_ID.is_some() && CLIENT_SECRET.is_some()) || self.credentials().is_some(),
             connected: s.token.is_some(),
             backed: s.done.len(),
             waiting: s.queue.len(),
@@ -291,13 +304,13 @@ impl Drive {
     /// Google's sign-in page in the browser, then the code it hands back to 127.0.0.1. Waits up to
     /// five minutes for the user.
     pub fn connect(&self, app: &AppHandle) -> Result<(), String> {
-        let (Some(id), Some(secret)) = (CLIENT_ID, CLIENT_SECRET) else { return Err("nodrive".into()) };
+        let Some((id, secret)) = self.credentials() else { return Err("nodrive".into()) };
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|_| "offline".to_string())?;
         let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
         let (verifier, state) = (random(48), random(16));
         let url = format!(
             "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={verifier}&code_challenge_method=plain&access_type=offline&prompt=consent&state={state}",
-            enc(id),
+            enc(&id),
             enc(&redirect),
             enc(SCOPE)
         );
@@ -377,7 +390,7 @@ impl Drive {
         if let Some(t) = fresh() {
             return Ok(t);
         }
-        let (Some(id), Some(secret)) = (CLIENT_ID, CLIENT_SECRET) else { return Err("nodrive".into()) };
+        let Some((id, secret)) = self.credentials() else { return Err("nodrive".into()) };
         let refresh = self.refresh().ok_or("login")?;
         let config = [
             line("data-urlencode", &format!("client_id={id}")),
